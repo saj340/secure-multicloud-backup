@@ -181,6 +181,10 @@ outside the folder you chose is refused and reported.
 | Amazon S3 | Bucket, region, access key ID and secret. Always reached at AWS's own addresses. |
 | S3-compatible storage | Backblaze B2, Wasabi, Cloudflare R2, MinIO and others: endpoint URL, bucket, keys. |
 
+In the Add-provider dialog, choosing **S3-compatible storage** offers a **Service** list (Backblaze B2, Storj,
+Filebase, Wasabi, Cloudflare R2) that fills in the endpoint and region for you; only the bucket and keys are
+typed (B2 and Wasabi ask for the bucket's region, R2 for the account ID). *Custom* keeps every field editable.
+
 The Providers screen shows how much each provider holds (the **Stored** column). Each fragment's
 size is recorded when it is uploaded; backups made before that was added were filled in by a
 migration from the fragment size saved with each file version. Fragments of failed uploads are
@@ -246,6 +250,8 @@ first, so the installer contains the current code.
 pip install -r requirements-dev.txt   # adds moto, a local fake S3 server the tests use
 python manage.py test                 # a minute or two; needs no cloud account
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the same suite on every push and pull request.
 
 With the server running, `python tools/rehearse_demo.py` runs the whole demo script end to
 end against it and reports PASS or FAIL for each step.

@@ -41,6 +41,15 @@ PROVIDER_HINTS = {
     ),
 }
 
+# Optional input label, endpoint template, signing region.
+PRESETS = {
+    "Backblaze B2": ("Bucket region", "https://s3.{}.backblazeb2.com", "{}"),
+    "Storj": ("", "https://gateway.storjshare.io", "us-east-1"),
+    "Filebase": ("", "https://s3.filebase.com", "us-east-1"),
+    "Wasabi": ("Bucket region", "https://s3.{}.wasabisys.com", "{}"),
+    "Cloudflare R2": ("Account ID", "https://{}.r2.cloudflarestorage.com", "auto"),
+}
+
 FIXED_ROWS = 2  # provider type and display name; credential rows follow
 
 
@@ -122,6 +131,17 @@ class AddProviderDialog(QDialog):
         self.hint_label.setText(hint)
         self.error_label.setText("")
 
+        self.preset = None
+        if provider_type == "s3_compatible":
+            self.preset = QComboBox()
+            self.preset.addItems(["Custom", *PRESETS])
+            self.form.addRow("Service", self.preset)
+            self.parameter = QLineEdit()
+            self.form.addRow("Service details", self.parameter)
+            self.form.setRowVisible(self.parameter, False)
+            self.preset.currentTextChanged.connect(self._select_service)
+            self.parameter.textChanged.connect(self._update_endpoint)
+
         for key, label, kind, _required in CREDENTIAL_FIELDS.get(provider_type, []):
             edit = QLineEdit()
             self._inputs[key] = edit
@@ -138,6 +158,35 @@ class AddProviderDialog(QDialog):
                 self.form.addRow(label, row)
             else:
                 self.form.addRow(label, edit)
+
+    def _select_service(self, service):
+        label = PRESETS.get(service, ("", "", ""))[0]
+        self.parameter.clear()
+        self.form.labelForField(self.parameter).setText(label)
+        self.parameter.setPlaceholderText({
+            "Backblaze B2": "e.g. us-west-004",
+            "Wasabi": "e.g. eu-central-1",
+            "Cloudflare R2": "32 hexadecimal characters",
+        }.get(service, ""))
+        self.form.setRowVisible(self.parameter, bool(label))
+        for key in ("access_key_id", "secret_access_key", "bucket"):
+            self._inputs[key].clear()
+        for key in ("endpoint_url", "region"):
+            self._inputs[key].setReadOnly(service in PRESETS)
+        self.error_label.clear()
+        self._update_endpoint()
+
+    def _update_endpoint(self):
+        import re
+
+        service = self.preset.currentText()
+        label, endpoint, region = PRESETS.get(service, ("", "", ""))
+        value = self.parameter.text().strip().lower()
+        pattern = r"[0-9a-f]{32}" if label == "Account ID" else r"[a-z]{2}(?:-[a-z]+)+-[0-9]{1,4}"
+        if label and not re.fullmatch(pattern, value):
+            endpoint = region = ""
+        self._inputs["endpoint_url"].setText(endpoint.format(value))
+        self._inputs["region"].setText(region.format(value))
 
     def _browse(self, target: QLineEdit):
         folder = QFileDialog.getExistingDirectory(self, "Choose a folder")
@@ -160,6 +209,8 @@ class AddProviderDialog(QDialog):
             self.error_label.setText("No provider types are available.")
         elif not name:
             self.error_label.setText("Enter a display name.")
+        elif self.preset is not None and self.preset.currentIndex() > 0 and not credentials["endpoint_url"]:
+            self.error_label.setText("Check the bucket region or R2 account ID.")
         elif not all(credentials[key] for key in required):
             self.error_label.setText("Fill in every field that isn't marked optional.")
         else:
