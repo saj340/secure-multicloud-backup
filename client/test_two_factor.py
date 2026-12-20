@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QWidget
 from accounts import twofactor
 from accounts.models import User
 
+from . import workers
 from .api_client import ApiClient, ApiError, TwoFactorRequired
 from .test_client import EMAIL, PASSWORD, api_url
 from .test_gui import GuiTestCase, wait_until
@@ -415,7 +416,9 @@ class SettingsPageTwoFactorTests(TwoFactorGuiCase):
         self.page = self.keep(SettingsPage(self.api))
 
     def settle(self):
-        self.assertTrue(wait_until(lambda: not self.page._busy))
+        # Not only the page's own "busy" flag: a refresh started after a change is a request in
+        # flight too, and a test that talks to the server meanwhile can race with it.
+        self.assertTrue(wait_until(lambda: not self.page._busy and not workers._active))
 
     def show_state(self):
         self.page.set_user(self.api.me())
@@ -493,6 +496,7 @@ class SettingsPageTwoFactorTests(TwoFactorGuiCase):
         self.show_state()
         with mock.patch.object(TurnOnDialog, "exec", return_value=QDialog.DialogCode.Rejected):
             self.page.turn_on_two_factor()
+        self.settle()
         self.assertEqual(self.page.two_factor_message.text(), "")
         self.assertTrue(self.page.turn_on_button.isEnabled())
         self.assertFalse(self.api.me()["two_factor_enabled"])
@@ -516,6 +520,7 @@ class SettingsPageTwoFactorTests(TwoFactorGuiCase):
                 mock.patch.object(BackupCodesDialog, "exec", lambda dialog: shown.append(dialog.view.codes_text())):
             self.page.renew_backup_codes()
             self.assertTrue(wait_until(lambda: shown))
+        self.settle()  # the page refreshes itself after showing the codes; a new login below would end its session
         new_codes = shown[0].splitlines()
         self.assertEqual(len(new_codes), 8)
         self.assertFalse(set(new_codes) & set(old))
