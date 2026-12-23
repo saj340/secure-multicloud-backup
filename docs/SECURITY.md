@@ -240,6 +240,12 @@ Every backup, file, provider, schedule and recovery is owned by a user, and quer
 are filtered by the requesting user, so one account cannot read or change another's
 data. Object ids belonging to someone else return "not found".
 
+**The Django admin is served in development only** (`ENABLE_ADMIN`, which follows `DEBUG`;
+`config/urls.py`). Its own login page does not know about our two-factor check or login rate
+limits, so in production it would have been a way around both for staff accounts. Without it,
+production administration uses `manage.py` (for example `createsuperuser` or the shell). Found in
+the security review (docs/SECURITY_REVIEW.md, F2). Tests: `config/test_admin_exposure.py`.
+
 ## 8. Auditability
 
 `ActivityLog` records, with timestamps and a severity level:
@@ -262,7 +268,7 @@ are not logged individually, which keeps a guessing attack from flooding the log
 Users read their own entries in the app's **Activity** screen (`GET /api/monitoring/activity/`,
 newest first, at most 500). It returns only the caller's entries and leaves out the
 metadata (the email and IP address of failed sign-ins), so the screen shows what happened
-and when and nothing more. Administrators can also see all entries in the Django admin.
+and when and nothing more. In development, administrators can also see all entries in the Django admin (it is not served in production).
 
 ## 9. What this design does not defend against
 

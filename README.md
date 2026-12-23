@@ -276,7 +276,7 @@ first, so the installer contains the current code.
 
 ```bash
 pip install -r requirements-dev.txt   # adds moto, a local fake S3 server the tests use
-python manage.py test                 # about four minutes (807 tests); needs no cloud account
+python manage.py test                 # about four minutes (811 tests); needs no cloud account
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same suite on every push and pull request.

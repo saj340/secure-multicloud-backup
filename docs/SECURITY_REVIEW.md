@@ -1,7 +1,7 @@
 # Security review (Task 42)
 
-Date: 23 December 2026. Code reviewed: commit 904daa9 (807 tests), plus the dependency fix in
-this review. Reviewer: the project team, with automated tools and hands-on tests.
+Date: 23 December 2026. Code reviewed: commit 904daa9 (807 tests), plus the two fixes made in
+this review (F1, F2; 811 tests). Reviewer: the project team, with automated tools and hands-on tests.
 [SECURITY.md](SECURITY.md) describes the threats and the defences by design; this document records
 what was **checked, found and fixed** in the finished code.
 
@@ -23,7 +23,7 @@ machines the program runs on, and a review of the cloud providers themselves.
 | ID | Finding | Severity | Status |
 |---|---|---|---|
 | F1 | Known vulnerabilities in four pinned packages | High | **Fixed** (commit 43e3359) |
-| F2 | The Django admin login bypasses two-factor and rate limiting | High (for staff accounts) | **Open: decision needed** |
+| F2 | The Django admin login bypasses two-factor and rate limiting | High (for staff accounts) | **Fixed**: admin served in development only |
 | F3 | Endpoint check and connection resolve the host separately (DNS rebinding) | Low | Open: accepted, documented |
 | F4 | Registration reveals which emails have an account | Low | Open: accepted |
 | F5 | Static scanner reports (11) | Informational | No action |
@@ -45,7 +45,7 @@ Fix: Django 5.2.20, djangorestframework 3.18.3, sqlparse 0.6.1, certifi 2026.11.
 all 807 tests pass. Re-run `pip-audit -r requirements.txt` before the final submission; new
 advisories appear continually.
 
-### F2. The admin site bypasses two-factor login and rate limiting (open)
+### F2. The admin site bypasses two-factor login and rate limiting (fixed)
 
 Django's admin has its own login page, `/admin/login/`, separate from our API. It is always
 mounted (`config/urls.py`), also in production. Tested in memory with a staff account that has
@@ -64,13 +64,18 @@ the second factor, with unlimited guesses, and the admin can change any user's p
 permissions and read the activity log. Ordinary users are not affected (they are not staff), and
 the exposure exists only where the server is reachable by an attacker.
 
-Options (a decision for the team, with the trade-offs):
-- **A. Mount the admin only in development** (`DEBUG`, or an explicit `ENABLE_ADMIN` setting that is
-  off by default). Smallest change and removes the surface; production administration then uses
-  `manage.py` commands and the shell. *Recommended.*
+Options that were considered:
+- **A. Mount the admin only in development.** Smallest change and removes the surface; production
+  administration then uses `manage.py` commands and the shell. **Chosen.**
 - **B. Keep it but protect it:** a custom admin login that requires the same two-factor code and the
   same rate limits. Keeps the web admin, but is more code that must itself be tested and maintained.
 - **C. Remove the admin entirely.** Least surface, but loses the convenient inspection used in development.
+
+**Fix:** a setting `ENABLE_ADMIN` (equal to `DEBUG`) and `config/urls.py` adds the admin route only when it
+is on. Verified by `config/test_admin_exposure.py`, which starts a real production-mode process and asks
+whether `/admin/`, `/admin/login/` and an admin page exist (they do not), that the API routes still do,
+and that in development the admin is still there. The production test failed before the fix; three
+deliberate breakages (admin always on, never on, API route dropped) are each caught by the intended test.
 
 ### F3. DNS rebinding window on provider endpoints (open, accepted)
 
@@ -116,6 +121,5 @@ issue; no change.
 
 ## 4. Before submission
 
-1. Decide F2 and implement it (with a test that fails on the current behaviour).
-2. Re-run `pip-audit -r requirements.txt` and `check --deploy` with production settings.
-3. Add F3 and F4 to the limitations list in ARCHITECTURE.md if they are to be stated to examiners.
+1. Re-run `pip-audit -r requirements.txt` and `check --deploy` with production settings.
+2. Add F3 and F4 to the limitations list in ARCHITECTURE.md if they are to be stated to examiners.

@@ -188,6 +188,10 @@ ALLOW_LOCAL_FOLDER_PROVIDERS = DEBUG
 # plain http or a private/loopback address in development (see providers/endpoints.py).
 ALLOW_PRIVATE_S3_ENDPOINTS = DEBUG
 
+# The Django admin has its own login page, which knows nothing about our two-factor check or our
+# login rate limits, so it is served in development only (docs/SECURITY_REVIEW.md, F2).
+ENABLE_ADMIN = DEBUG
+
 # Ciphertext arrives as one request body held in memory, so cap its size.
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 
