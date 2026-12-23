@@ -7,8 +7,9 @@ For each threat: what could go wrong, what the system does, and where to see it
 
 | Asset | Threat | Defence |
 |---|---|---|
-| File contents | A cloud provider reads or leaks them | Encrypted on the client before upload; no provider holds a complete file |
+| File contents | A cloud provider reads or leaks them | Encrypted on the client before upload; no provider holds a complete file (unless the optional locked copy, §3b, is turned on) |
 | File contents | A provider is down, deletes or corrupts data | XOR parity rebuilds any one lost fragment; hashes detect corruption |
+| File contents | Ransomware, a hijacked account or a mistake deletes the backups | Optional locked copy: Object Lock makes one copy undeletable by anyone until a chosen date (§3b) |
 | Data in transit | Eavesdropping, man-in-the-middle | TLS; the client verifies the server certificate |
 | Accounts | Password guessing | Rate limiting, strong hashing, password rules |
 | Accounts | A stolen or guessed password | Optional two-factor login: a time-based code from an authenticator app (§5b) |
@@ -66,7 +67,9 @@ and shows the backup brings it back.
 - With n healthy providers the ciphertext is cut into n-1 equal data fragments plus
   one parity fragment (the XOR of all of them). Any n-1 fragments rebuild the rest.
 - No single provider stores the whole ciphertext when n >= 3. With n = 2 it degrades
-  to mirroring, which is stated in the documentation.
+  to mirroring, which is stated in the documentation. The one exception is the optional
+  locked copy described in §3b, which is off by default and puts a whole (still encrypted)
+  copy at one provider on purpose.
 - Every fragment has a recorded SHA-256; the whole file has one too. On recovery a
   fragment whose hash does not match is treated exactly like a missing one, and the Activity log
   gets a warning naming the piece and the provider, so a cloud that silently damages data is noticed
@@ -76,6 +79,53 @@ and shows the backup brings it back.
 - Code: `protection/fragmentation.py`. Tests: `protection/test_fragmentation.py`,
   provider-outage and corrupted-fragment tests in `backups/test_manager.py` and
   `providers/test_s3.py`.
+
+## 3b. The optional locked copy (Object Lock)
+
+**The threat.** Everything above protects against a provider failing or snooping. It does not
+protect against someone *deleting* the backups: ransomware that reaches the cloud keys, a hijacked
+account, or a mistake. Parity cannot help when every piece is deleted on purpose.
+
+**What it does.** When the user ticks "Also keep a locked, protected copy" on New Backup, the
+server also stores one complete copy of that file version's ciphertext at a provider whose bucket
+has S3 Object Lock, in **governance mode**, for a retention of 1 to 3000 days chosen by the user.
+Until that date the provider refuses to delete or overwrite that version, even for the account
+owner's normal key. It is a second, independent route to recovery: the Recover page's "Restore
+from locked copy" reads it directly and needs none of the other providers.
+
+**What was chosen and why.**
+
+| Decision | Choice | Alternative not taken |
+|---|---|---|
+| Mode | Governance | Compliance: nobody, not even the provider, can shorten it, so a mistaken 3000-day lock on test data could never be undone |
+| Retention | 1 to 3000 days, shown as an exact date, default 1 for now | A fixed long period: too dangerous to impose |
+| Where | Any connected bucket whose Object Lock is enabled, asked of the provider live | Hard-coding one cloud; trusting a flag we stored |
+| When it counts as protected | Only after the provider reports the mode and date back and they match the request | Trusting that the request succeeded |
+| If it fails | The ordinary backup still stands; the copy is marked failed, a warning is logged and shown | Failing the whole backup, or hiding the gap |
+| Restore | Chosen explicitly by the user; read **by version id**; released only if its SHA-256 matches the one recorded at backup | Silent fallback between routes; reading by name, which a delete marker would hide |
+
+**The trade-off, stated plainly.** With the option on, one provider holds the *entire* ciphertext
+of every file protected this way, which the normal design never allows. It is still encrypted with
+a key that provider never sees, so it can read nothing; but the guarantee "no provider holds a
+whole file" no longer applies to those files. That is why the option is off by default, explains
+this on screen, and requires the user to confirm they understand before every locked backup (the
+server checks that confirmation too, not just the screen).
+
+**Other points.**
+- Governance can be lifted by a key that has the special bypass permission. That is deliberate
+  (test data must be removable) and also the limit of the protection: an attacker who holds such a
+  key can still remove the copy. Compliance mode would close that, at the cost described above.
+- The copy is a separate object with its own record (`ProtectedCopy`); the paths contain ids only.
+- If a provider locked an object for a shorter time than asked, the copy is rejected, but that
+  object is already locked and cannot be deleted, so it would remain at the provider unrecorded.
+  This is unlikely and has not been seen; it is listed here so it is not a surprise.
+- Locked backups are offered from New Backup only; scheduled runs and backup sets do not use them yet.
+- Code: `providers/adapters/s3.py` (`upload_locked`, `lock_status`, `download_version`),
+  `backups/manager.py` (`store_protected_copy`, `_recover_from_protected_copy`). Tests:
+  `providers/test_object_lock.py`, `backups/test_protected_copy.py`, `backups/test_protected_store.py`,
+  `backups/test_protected_recovery.py`, `client/test_protected_backup.py`,
+  `client/test_protected_screens.py`. Checked against a local S3 server that implements Object Lock;
+  see the plan (`docs/OBJECT_LOCK_PLAN.md`) for what is and is not yet confirmed on a real cloud.
 
 ## 4. Transport security
 
@@ -222,7 +272,10 @@ and when and nothing more. Administrators can also see all entries in the Django
   and with them every backup. §2b provides a passphrase-protected backup and a check; it
   works only if the user actually makes and safely stores the backup. Key rotation (re-wrapping
   everything under a new key) and a key management service are not built.
-- Simultaneous loss or corruption of **two** providers.
+- Simultaneous loss or corruption of **two** providers (unless the optional locked copy, §3b,
+  exists for that file and its provider is still reachable).
+- Deletion by someone holding a key with the bypass-governance permission: governance-mode locks
+  are removable by design (§3b).
 - Malware on the user's own computer (it sees plaintext before encryption).
 - Denial of service beyond simple rate limits.
 

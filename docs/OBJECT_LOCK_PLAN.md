@@ -164,3 +164,24 @@ logs; existing flows unchanged; the UI option and confirmation; plus the real-ac
 - `head_object` may not return lock fields on Backblaze. The fallback exists, and the real check decides which is primary.
 - Locked test data cannot be deleted until it expires or is bypassed. Every test uses small files, 1 day, governance, and a key with `bypassGovernance`.
 - Schedule: three tasks over Weeks 10 to 12 with other work in parallel. Stage 1 can finish early in Week 11 if the account exists by then.
+- A provider that locks for a shorter time than asked is rejected by the adapter, but that object is already locked and the failed record has no version id for it, so it would stay at the provider unrecorded. Not seen in any test or provider; the real-account check should try to provoke or rule it out.
+
+## 11. Progress (updated 23 December 2026)
+
+| Step | State | Notes |
+|---|---|---|
+| 1.1 Adapter and capability check | Done, committed | 39 adapter tests; 26 + 4 mutations, all caught |
+| 1.2 Failure handling | Done with 1.1 | Missing versioning, missing Object Lock, no permission, retention failure each give a clear error and leave nothing unlocked behind |
+| 1.3 Real Backblaze check | **Waiting for the new account** | Still the only way to answer the five open questions in section 3 |
+| 2.1 Model, API, request validation | Done, committed | Server enforces the acknowledgement, 1 to 3000 days and a live Object Lock check |
+| 2.2 Storing the copy | Done, committed | Confirmed by read-back before it counts as protected; failures never touch the ordinary backup |
+| 2.3 Recovery from the copy | Done | Read by version id (a delete marker cannot hide it), SHA-256 checked, explicit choice, no silent fallback |
+| 2.4 Screens | Done | New Backup option with required confirmation, Locked copy column, Restore from locked copy, activity labels |
+| 2.5 Real run with Storj and Backblaze | Waiting for accounts | |
+| 3 Partial failures, written results | After 2.5 | Most partial-failure cases are already covered by moto tests; Stage 3 adds the real-cloud ones and the write-up |
+
+Choices made while building, beyond the plan: the retention default stays at 1 day for now (to be
+raised before release); locked copies are offered from New Backup only, not from scheduled runs or
+backup sets; a failed copy is not retried automatically (a retry would need the ciphertext rebuilt from
+the pieces, and is listed as future work); the provider list for the option is asked live, only when the
+option is ticked.

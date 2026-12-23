@@ -50,6 +50,10 @@ browser.
    parity fragment, where n is the number of currently healthy providers (at least 2).
 5. Each fragment goes to a different provider through the adapter interface. The
    server records where each one is and its SHA-256 hash, plus a whole-file hash.
+6. *Optional:* if the user asked for a locked copy, the server then uploads the whole
+   ciphertext to one Object Lock provider, locks that version for the chosen period, reads
+   the lock back from the provider, and only then records the copy as protected. A failure
+   here is recorded and warned about but never undoes step 5.
 
 ## 4. Recovery flow
 
@@ -61,6 +65,10 @@ browser.
    whole ciphertext is then verified against the whole-file hash.
 5. The client receives the ciphertext and the data key, decrypts locally, and
    writes the file.
+
+*Alternative route:* if the user chose "Restore from locked copy", steps 2 to 4 are replaced by
+one read of the locked object from its provider, by version id, checked against the whole-file
+hash. No other provider is contacted.
 
 ## 5. Key design decisions
 
@@ -83,7 +91,7 @@ when asked "why".
 ## 6. Data model
 
 `User`, `RateLimitCounter` (accounts) - `BackupJob`, `File`, `FileVersion`,
-`BackupSchedule`, `BackupSet`, `RecoveryOperation` (backups) - `CloudProvider`,
+`BackupSchedule`, `BackupSet`, `RecoveryOperation`, `ProtectedCopy` (backups) - `CloudProvider`,
 `StorageLocation` (providers) - `IntegrityRecord` (protection) - `ActivityLog`
 (monitoring).
 
@@ -113,7 +121,9 @@ about one minute and need no cloud account.
 
 - **Not zero-knowledge.** The server holds the master key and can decrypt stored
   data keys. This was a conscious choice (see the password-reset reasoning above).
-- **Tolerates one provider failure**, not two. XOR parity protects against exactly one.
+- **Tolerates one provider failure**, not two. XOR parity protects against exactly one. The
+  optional locked copy is a second route that survives more, at the price that one provider then
+  holds a whole (encrypted) copy. See SECURITY.md §3b.
 - **Reconnecting needs the same storage.** A disconnected provider can be reconnected
   in place with new credentials, which makes its stored fragments reachable again. If
   the credentials lead to a different bucket or folder, the app warns that fragments
