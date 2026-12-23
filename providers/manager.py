@@ -20,6 +20,7 @@ from monitoring.service import log_activity
 from protection.crypto import DecryptionError, decrypt_with_master_key, encrypt_with_master_key
 
 from .adapters.base import (
+    ObjectLockAdapter,
     ProviderConfigurationError,
     ProviderError,
     ProviderUnavailableError,
@@ -119,6 +120,19 @@ def get_credentials(provider: CloudProvider) -> dict:
 
 def get_adapter(provider: CloudProvider) -> StorageAdapter:
     return _build_adapter(provider.provider_type, get_credentials(provider))
+
+
+def supports_object_lock(provider: CloudProvider) -> bool:
+    """
+    Whether this provider's bucket can lock objects. Anything that stops us finding out
+    (no credentials, unreachable, a key that may not read the setting, a provider type
+    that cannot lock) counts as "no": a lock is never assumed, only confirmed.
+    """
+    try:
+        adapter = get_adapter(provider)
+        return isinstance(adapter, ObjectLockAdapter) and adapter.object_lock_enabled()
+    except ProviderError:
+        return False
 
 
 def connect_provider(user, provider_type: str, display_name: str, credentials: dict) -> CloudProvider:
