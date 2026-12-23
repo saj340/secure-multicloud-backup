@@ -69,6 +69,45 @@ class FileVersion(models.Model):
         return f"{self.original_filename} v{self.version_number}"
 
 
+class ProtectedCopy(models.Model):
+    """
+    An optional extra copy of one file version: the whole encrypted file, stored at a provider
+    with Object Lock so it cannot be deleted or changed until the retention period ends.
+
+    The row is created when the version starts, as "pending", so the user's choice survives
+    until the ciphertext arrives. It becomes "protected" only after the provider has confirmed
+    the lock by reading it back; if anything goes wrong it becomes "failed", and the ordinary
+    distributed backup of the version is unaffected either way.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PROTECTED = "protected", "Protected"
+        FAILED = "failed", "Failed"
+
+    file_version = models.OneToOneField(
+        FileVersion, on_delete=models.CASCADE, related_name="protected_copy"
+    )
+    provider = models.ForeignKey(
+        "providers.CloudProvider", on_delete=models.CASCADE, related_name="protected_copies"
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    mode = models.CharField(max_length=20, default="GOVERNANCE")
+    retention_days = models.PositiveSmallIntegerField(help_text="1 to 3000 days.")
+    retain_until = models.DateTimeField(
+        null=True, blank=True, help_text="As confirmed by the provider; empty until then."
+    )
+    remote_path = models.CharField(max_length=500, blank=True)
+    remote_version_id = models.CharField(max_length=255, blank=True)
+    size_bytes = models.PositiveBigIntegerField(null=True, blank=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    error_message = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Protected copy of {self.file_version} ({self.get_status_display()})"
+
+
 class BackupSet(models.Model):
     """
     A named list of folders and files the user backs up together. The set remembers

@@ -10,6 +10,7 @@ from .manager import (
     connect_provider,
     disconnect_provider,
     reconnect_provider,
+    supports_object_lock,
     with_storage_used,
 )
 from .models import CloudProvider
@@ -55,6 +56,13 @@ class ProviderCheckView(APIView):
         provider = _own_provider(request, pk)
         check_provider(provider)
         return Response(CloudProviderSerializer(provider).data)
+
+
+class ProviderObjectLockView(APIView):
+    """Whether this provider's bucket can hold a locked (protected) copy. Asks the provider live."""
+
+    def get(self, request, pk):
+        return Response({"supported": supports_object_lock(_own_provider(request, pk))})
 
 
 class ProviderDisconnectView(APIView):

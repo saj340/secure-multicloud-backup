@@ -104,7 +104,7 @@ class JobFinishView(APIView):
 class FileVersionCreateView(APIView):
     def post(self, request, pk):
         file = _own_file(request, pk)
-        serializer = StartVersionSerializer(data=request.data)
+        serializer = StartVersionSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         version, data_key = start_file_version(file, **serializer.validated_data)
         return Response(

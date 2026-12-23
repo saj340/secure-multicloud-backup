@@ -14,6 +14,7 @@ Recovery, per file: start_recovery -> recover_ciphertext + recovery_data_key
 """
 
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
@@ -29,11 +30,11 @@ from protection.crypto import (
 )
 from protection.fragmentation import InsufficientFragmentsError, reconstruct, split_with_parity
 from protection.models import IntegrityRecord
-from providers.adapters.base import ProviderError
+from providers.adapters.base import LOCK_MODE, ProviderError
 from providers.manager import check_provider, get_adapter
 from providers.models import CloudProvider, StorageLocation
 
-from .models import BackupJob, File, FileVersion, RecoveryOperation
+from .models import BackupJob, File, FileVersion, ProtectedCopy, RecoveryOperation
 
 # With a single provider there is no redundancy, which defeats the point
 # of a multi-cloud backup, so it is refused rather than silently allowed.
@@ -104,21 +105,39 @@ def finish_backup_run(job: BackupJob) -> BackupJob:
 
 
 def start_file_version(
-    file: File, original_filename: str, original_size: int
+    file: File,
+    original_filename: str,
+    original_size: int,
+    protection: dict | None = None,
 ) -> tuple[FileVersion, bytes]:
     """
     Create the next version of a file and issue its data key. The plaintext
     key goes to the client and is never stored; only the wrapped form is.
+
+    protection, if given, asks for a locked extra copy: {"provider": CloudProvider,
+    "retention_days": int}. It is only recorded here (as a pending ProtectedCopy);
+    the copy itself is made when the ciphertext arrives.
     """
     latest = file.versions.order_by("-version_number").first()
     data_key = generate_data_key()
-    version = FileVersion.objects.create(
-        file=file,
-        version_number=latest.version_number + 1 if latest else 1,
-        original_filename=original_filename,
-        original_size=original_size,
-        protection_metadata={"algorithm": ENCRYPTION_ALGORITHM, "wrapped_key": wrap_key(data_key)},
-    )
+    with transaction.atomic():
+        version = FileVersion.objects.create(
+            file=file,
+            version_number=latest.version_number + 1 if latest else 1,
+            original_filename=original_filename,
+            original_size=original_size,
+            protection_metadata={
+                "algorithm": ENCRYPTION_ALGORITHM,
+                "wrapped_key": wrap_key(data_key),
+            },
+        )
+        if protection:
+            ProtectedCopy.objects.create(
+                file_version=version,
+                provider=protection["provider"],
+                retention_days=protection["retention_days"],
+                mode=LOCK_MODE,
+            )
     return version, data_key
 
 

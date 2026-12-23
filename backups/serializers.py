@@ -1,12 +1,47 @@
 from rest_framework import serializers
 
-from .models import BackupJob, BackupSchedule, BackupSet, File, FileVersion, RecoveryOperation
+from providers.adapters.base import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS
+from providers.manager import supports_object_lock
+from providers.models import CloudProvider
+
+from .models import (
+    BackupJob,
+    BackupSchedule,
+    BackupSet,
+    File,
+    FileVersion,
+    ProtectedCopy,
+    RecoveryOperation,
+)
 
 MAX_SET_SOURCES = 50
 MAX_SOURCE_LENGTH = 1000
 
 
+class ProtectedCopySerializer(serializers.ModelSerializer):
+    """What a client may see of a protected copy: never the remote path or version id."""
+
+    provider_id = serializers.IntegerField(read_only=True)
+    provider_name = serializers.CharField(source="provider.display_name", read_only=True)
+
+    class Meta:
+        model = ProtectedCopy
+        fields = [
+            "status",
+            "mode",
+            "retention_days",
+            "retain_until",
+            "provider_id",
+            "provider_name",
+            "verified_at",
+            "error_message",
+        ]
+        read_only_fields = fields
+
+
 class FileVersionSerializer(serializers.ModelSerializer):
+    protected_copy = serializers.SerializerMethodField()
+
     class Meta:
         model = FileVersion
         fields = [
@@ -16,8 +51,13 @@ class FileVersionSerializer(serializers.ModelSerializer):
             "original_size",
             "backup_time",
             "upload_status",
+            "protected_copy",
         ]
         read_only_fields = fields
+
+    def get_protected_copy(self, version):
+        copy = ProtectedCopy.objects.filter(file_version=version).select_related("provider").first()
+        return ProtectedCopySerializer(copy).data if copy else None
 
 
 class FileSerializer(serializers.ModelSerializer):
@@ -51,9 +91,43 @@ class CreateBackupJobSerializer(serializers.Serializer):
     paths = serializers.ListField(child=serializers.CharField(), allow_empty=False)
 
 
+class ProtectionRequestSerializer(serializers.Serializer):
+    """
+    A request for a locked extra copy of a file version. Locking cannot be undone before the
+    retention ends, so the user's explicit acknowledgement is required by the server itself,
+    not just by the screen that collects it.
+    """
+
+    provider_id = serializers.IntegerField()
+    retention_days = serializers.IntegerField(
+        min_value=MIN_RETENTION_DAYS, max_value=MAX_RETENTION_DAYS
+    )
+    acknowledged = serializers.BooleanField()
+
+    def validate_acknowledged(self, value):
+        if value is not True:
+            raise serializers.ValidationError(
+                "Confirm that you understand the copy cannot be deleted until the retention ends."
+            )
+        return value
+
+    def validate(self, data):
+        # One message for "not yours", "not there" and "cannot lock": it must not reveal
+        # whether another user's provider exists.
+        provider = CloudProvider.objects.filter(
+            pk=data["provider_id"], user=self.context["request"].user
+        ).exclude(status=CloudProvider.Status.DISCONNECTED).first()
+        if provider is None or not supports_object_lock(provider):
+            raise serializers.ValidationError(
+                {"provider_id": "Choose a connected provider whose bucket has Object Lock enabled."}
+            )
+        return {"provider": provider, "retention_days": data["retention_days"]}
+
+
 class StartVersionSerializer(serializers.Serializer):
     original_filename = serializers.CharField(max_length=255)
     original_size = serializers.IntegerField(min_value=0)
+    protection = ProtectionRequestSerializer(required=False, allow_null=True)
 
 
 class RecoveryOperationSerializer(serializers.ModelSerializer):

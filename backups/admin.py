@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from .models import BackupJob, BackupSchedule, File, FileVersion, RecoveryOperation
+from .models import (
+    BackupJob,
+    BackupSchedule,
+    File,
+    FileVersion,
+    ProtectedCopy,
+    RecoveryOperation,
+)
 
 
 @admin.register(BackupJob)
@@ -29,4 +36,10 @@ class BackupScheduleAdmin(admin.ModelAdmin):
 @admin.register(RecoveryOperation)
 class RecoveryOperationAdmin(admin.ModelAdmin):
     list_display = ["file_version", "user", "status", "started_at", "completed_at"]
+    list_filter = ["status"]
+
+
+@admin.register(ProtectedCopy)
+class ProtectedCopyAdmin(admin.ModelAdmin):
+    list_display = ["file_version", "provider", "status", "retention_days", "retain_until"]
     list_filter = ["status"]
