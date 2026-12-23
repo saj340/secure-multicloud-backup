@@ -103,19 +103,20 @@ both whole files and individual fragments.
 
 ## 7. Size of the work
 
-About 5,050 lines of application code and 3,650 lines of tests (Python, excluding
-migrations), 34 API endpoints, 13 database models, 647 automated tests that run in
-about one minute and need no cloud account.
+About 8,350 lines of application code and 8,080 lines of tests (Python, counting
+non-blank lines and excluding migrations and the `tools/` scripts), 35 API endpoints,
+14 database models, 807 automated tests that run in about four minutes and need no
+cloud account. (Counted on 23 December 2026; the figures change with every feature.)
 
 | Area | Code | Tests |
 |---|---:|---:|
-| client | 2,856 | 1,724 |
-| backups | 775 | 693 |
-| providers | 475 | 593 |
-| accounts | 395 | 342 |
-| config | 337 | 114 |
-| protection | 175 | 179 |
-| monitoring | 40 | 90 |
+| client | 4,827 | 3,906 |
+| backups | 1,169 | 1,562 |
+| providers | 859 | 1,209 |
+| accounts | 663 | 700 |
+| protection | 413 | 395 |
+| config | 341 | 187 |
+| monitoring | 80 | 125 |
 
 ## 8. Known limitations (state these before an examiner finds them)
 
