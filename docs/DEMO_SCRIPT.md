@@ -7,10 +7,14 @@ the audience should see. Rehearse it once end to end the day before.
 
 With the server running, `python tools/rehearse_demo.py` performs every step of this
 script through the same client code the app uses (backup, restore with hash comparison,
-a provider down, a tampered fragment, two providers down, reconnect, schedule, activity)
-and prints PASS or FAIL for each claim. All 22 checks should pass. It does not replace a
-run-through with the real screens, but it tells you the system itself is healthy.
-It creates a throwaway account and leaves its work files in your temp folder.
+a provider down, a tampered fragment, two providers down, reconnect, schedule, activity,
+and the locked copy of Part 8) and prints PASS or FAIL for each claim. All 35 checks should pass.
+It does not replace a run-through with the real screens, but it tells you the system itself is healthy.
+It creates a throwaway account and leaves its work files in your temp folder. Part 8 needs
+`pip install -r requirements-dev.txt` (it uses a local stand-in for a cloud with Object Lock) and is
+skipped with a message if that is missing, so the count is then 22. Part 8 deliberately destroys
+the pieces of the backups made earlier in the run, so do not point the rehearsal at an account whose
+data you want to keep.
 
 ## Before the audience arrives
 
@@ -124,6 +128,35 @@ It creates a throwaway account and leaves its work files in your temp folder.
   longer enough. A code works once, so a copied code can't be replayed, and wrong guesses are
   limited per account from any address." (Needs a phone with an authenticator app.)
 
+## Part 8: The locked copy survives losing everything else (optional, 2 minutes)
+
+This part needs a bucket with **Object Lock** enabled (for example Backblaze B2: create the bucket with
+Object Lock on, and a key limited to it that may manage retention and bypass governance). The
+rehearsal proves the same thing against a local stand-in; the live version needs a real bucket, so
+prepare and test it the day before, and skip it if the bucket is not ready.
+
+- Connect the Object Lock bucket as a provider (Providers, S3-compatible storage).
+- **New Backup**: choose the demo folder and tick **Also keep a locked, protected copy (Object Lock)**.
+  Read out the explanation that appears: one provider will hold a whole copy, still encrypted, that
+  nobody can delete or change until the date shown. Choose that provider, 1 day, tick the confirmation,
+  start the backup.
+- Say: "The ordinary backup is split across providers as before. On top of that, one extra encrypted
+  copy is locked at the provider itself, so even with my password and the provider's own keys, a
+  deletion is refused until that date. It only counts as protected after the provider confirms the
+  lock; if it can't, I'm told, and the ordinary backup is unaffected."
+- **History**: the *Locked copy* column shows the provider and the release date for each file.
+- The disaster: delete the ordinary pieces by hand (the three provider folders from Part 2), then
+  open **Recover**. A normal restore now fails with a clear message that points at the locked copy.
+- Select the file and press **Restore from locked copy…**. It comes back, and the recovery history
+  says it was restored from the locked copy. Say: "The copy is checked against the fingerprint taken
+  at backup time, so bad data is never handed back silently, and nothing falls back to this route
+  without my choosing it."
+- Be ready for the trade-off question (see below): with this option on, one provider holds a whole
+  copy of the encrypted file, and the master key that decrypts it is held by this platform, not by them.
+
+After the demo: delete the locked test files with the bypass permission (or wait for the 1 day to
+pass), then empty the bucket, so no locked objects or storage charges are left behind.
+
 ## Questions to expect, and short answers
 
 | Question | Answer |
@@ -136,6 +169,9 @@ It creates a throwaway account and leaves its work files in your temp folder.
 | Did you write your own encryption? | No. Fernet from the `cryptography` library and Django's password hasher; two-factor codes come from the `pyotp` library, and QR codes from `segno`. The custom part is the design around them. |
 | What if I lose my phone? | One of the eight one-time backup codes works in place of the app; each is stored only as a hash and works once. Using one is logged as a warning. |
 | Is it tested? | 807 automated tests, including end-to-end tests over real TLS and a local S3 server, provider outages and corrupted data. |
+| Can the locked copy be deleted? | Not by an ordinary delete or overwrite, even with the right password or key: the provider itself refuses until the release date. The limit is stated in SECURITY.md: governance mode can be lifted by a key that has the special bypass permission, so someone holding such a key can still remove it. That is deliberate, so a mistake or test data can be undone. Compliance mode, which nobody can override, closes it at a cost and is future work. |
+| Doesn't the locked copy break "no provider holds a whole file"? | Yes, and the docs say so: when the option is on, one provider holds a whole file, still encrypted, and it is the user's explicit choice with the trade-off shown. The ordinary distributed backup is unchanged. |
+| What if the provider cannot lock it? | It is not called protected. The ordinary backup stays valid, the copy is marked failed, and the user sees a warning. |
 | What would you do next? | PostgreSQL, a background service for schedules, Reed-Solomon, master-key rotation or a key management service. |
 
 ## If something goes wrong

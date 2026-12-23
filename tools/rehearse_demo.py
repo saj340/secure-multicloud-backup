@@ -1,7 +1,11 @@
 """
 Runs docs/DEMO_SCRIPT.md against a running server, using the real client code, and
 checks every claim the demo makes: encrypted fragments, byte-identical restores, one
-provider down, a tampered fragment, two providers down, reconnect, schedules, activity.
+provider down, a tampered fragment, two providers down, reconnect, schedules, activity, and
+(Part 8) a locked Object Lock copy that restores the files after every ordinary piece is destroyed.
+Part 8 uses a local stand-in for a cloud with Object Lock (the `moto` package from
+requirements-dev.txt) and is skipped, with a message, if that is not installed. It runs last
+because it deliberately destroys the pieces of the earlier backups.
 
     python -m config.securerun                 (in another terminal)
     python tools/rehearse_demo.py [work-folder]
@@ -11,9 +15,11 @@ It registers a throwaway account and leaves it, and the work folder, behind.
 import hashlib
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 PROJECT = str(Path(__file__).resolve().parent.parent)
@@ -152,6 +158,90 @@ events = [(e["level"], e["action"]) for e in api.list_activity(100)]
 print("      activity (newest first):", [a for _l, a in events][:14])
 for expected in ("login", "registered", "provider_connected", "provider_unreachable", "provider_recovered", "provider_reconnected", "backup_run_started"):
     check(f"activity contains {expected}", any(a == expected for _l, a in events))
+
+print("== Part 8: a locked copy that survives losing everything else")
+try:
+    import boto3
+    from moto.server import ThreadedMotoServer
+except ImportError:
+    print("      skipped: needs `pip install -r requirements-dev.txt` (moto, a local cloud with Object Lock)")
+else:
+    locked_docs, locked_restored = ROOT / "locked-docs", restored / "locked"
+    locked_docs.mkdir()
+    locked_restored.mkdir()
+    (locked_docs / "contract.txt").write_bytes(MARKER + b" signed contract. " * 2000)
+    (locked_docs / "scan.jpg").write_bytes(os.urandom(150_000))
+    locked_originals = {p.name: p for p in locked_docs.iterdir()}
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    fake_cloud = ThreadedMotoServer(ip_address="127.0.0.1", port=port, verbose=False)
+    fake_cloud.start()
+    time.sleep(1)
+    endpoint = f"http://127.0.0.1:{port}"
+    cloud = boto3.client("s3", endpoint_url=endpoint, aws_access_key_id="rehearsal", aws_secret_access_key="rehearsal", region_name="us-east-1")
+    lock_bucket, plain_bucket = f"lock-{uuid.uuid4().hex[:10]}", f"plain-{uuid.uuid4().hex[:10]}"
+    cloud.create_bucket(Bucket=lock_bucket, ObjectLockEnabledForBucket=True)
+    cloud.create_bucket(Bucket=plain_bucket)
+    try:
+        def bucket_credentials(bucket):
+            return {"endpoint_url": endpoint, "bucket": bucket, "access_key_id": "rehearsal", "secret_access_key": "rehearsal-secret-98765"}
+
+        locking = api.connect_provider("s3_compatible", "locking-bucket", bucket_credentials(lock_bucket))
+        plain = api.connect_provider("s3_compatible", "plain-bucket", bucket_credentials(plain_bucket))
+        local_id = next(p["id"] for p in api.list_providers() if p["display_name"] == "provider-a")
+        check("only the bucket with Object Lock reports support", api.provider_supports_object_lock(locking["id"]) is True and api.provider_supports_object_lock(plain["id"]) is False and api.provider_supports_object_lock(local_id) is False)
+
+        ask = lambda provider, days=1, confirmed=True: {"provider_id": provider["id"], "retention_days": days, "acknowledged": confirmed}
+        refused = run_backup(api, "No lock here", [str(locked_docs)], protection=ask(plain))
+        check("a provider without Object Lock is refused by the server", refused.status == "failed" and len(refused.failed) == 2)
+        unconfirmed = run_backup(api, "Not confirmed", [str(locked_docs)], protection=ask(locking, confirmed=False))
+        check("a request without the confirmation is refused by the server", unconfirmed.status == "failed")
+
+        locked = run_backup(api, "Locked", [str(locked_docs)], protection=ask(locking))
+        check("backup with a locked copy completed", locked.status == "completed" and len(locked.succeeded) == 2, f"{locked.status}, failed={locked.failed}")
+        check("every file has a locked copy confirmed by the provider", len(locked.protected) == 2 and all(c["status"] == "protected" for c in locked.protected.values()))
+        print("      locked until:", min(c["retain_until"] for c in locked.protected.values()), "at", locking["display_name"])
+
+        found = [v for v in cloud.list_object_versions(Bucket=lock_bucket).get("Versions", []) if v["Key"].endswith("protected.bin")]
+        check("the provider itself holds one locked object per file", len(found) == 2 and all(cloud.head_object(Bucket=lock_bucket, Key=v["Key"], VersionId=v["VersionId"]).get("ObjectLockMode") == "GOVERNANCE" for v in found))
+        check("the locked copy is encrypted: no readable plaintext", all(MARKER not in cloud.get_object(Bucket=lock_bucket, Key=v["Key"], VersionId=v["VersionId"])["Body"].read() for v in found))
+        refusals = 0
+        for v in found:
+            try:
+                cloud.delete_object(Bucket=lock_bucket, Key=v["Key"], VersionId=v["VersionId"])
+            except Exception as exc:  # noqa: BLE001
+                refusals += "AccessDenied" in str(exc)
+        check("the provider refuses to delete the locked versions", refusals == 2)
+
+        for folder in providers.values():
+            for piece in folder.rglob("*.bin"):
+                piece.unlink()
+        for bucket in (lock_bucket, plain_bucket):
+            for v in cloud.list_object_versions(Bucket=bucket).get("Versions", []):
+                if "part" in v["Key"]:
+                    cloud.delete_object(Bucket=bucket, Key=v["Key"], VersionId=v["VersionId"])
+        print("      every ordinary piece has been destroyed")
+        locked_versions = {Path(f["original_path"]).name: f["versions"][0]["id"] for j in load_backups(api) if j["name"] == "Locked" for f in j["files"]}
+        try:
+            restore_version(api, locked_versions["contract.txt"], locked_restored / "via-pieces.txt")
+            check("the ordinary restore fails now, as it must", False, "it succeeded?!")
+        except ApiError as exc:
+            check("the ordinary restore fails now, as it must", not (locked_restored / "via-pieces.txt").exists(), exc.message)
+        for name, version_id in locked_versions.items():
+            restore_version(api, version_id, locked_restored / name, source="protected_copy")
+            check(f"{name} restored from the locked copy, byte-identical", sha(locked_restored / name) == sha(locked_originals[name]))
+        check("the recovery history says the locked copy was the source", any(o["source"] == "protected_copy" and o["status"] == "completed" for o in api.list_recoveries()))
+        check("activity contains protected_copy_created", sum(e["action"] == "protected_copy_created" for e in api.list_activity(200)) >= 2)
+    finally:
+        # Take the locked test objects away again (governance mode allows it with the bypass permission).
+        leftovers = cloud.list_object_versions(Bucket=lock_bucket)
+        for v in leftovers.get("Versions", []) + leftovers.get("DeleteMarkers", []):
+            cloud.delete_object(Bucket=lock_bucket, Key=v["Key"], VersionId=v["VersionId"], BypassGovernanceRetention=True)
+        remaining = cloud.list_object_versions(Bucket=lock_bucket)
+        print("      cleanup: locked test objects left behind:", len(remaining.get("Versions", [])) + len(remaining.get("DeleteMarkers", [])))
+        fake_cloud.stop()
 
 print()
 print(f"{sum(results)}/{len(results)} checks passed")
