@@ -17,6 +17,24 @@ def format_timestamp(value) -> str:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
 
 
+def format_date(value) -> str:
+    """Just the local calendar date of a server timestamp, for 'locked until' text."""
+    if not value:
+        return "—"
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d")
+
+
+def describe_protected_copy(copy):
+    """(text, color) for a version's protected copy, or None if it has none."""
+    if not copy:
+        return None
+    if copy["status"] == "protected":
+        return (f"Protected until {format_date(copy['retain_until'])}", "#1b7f3b")
+    if copy["status"] == "failed":
+        return ("Protected copy failed", "#b26a00")
+    return ("Protected copy pending", "#6b6b6b")
+
+
 def format_size(size: int) -> str:
     value = float(size)
     for unit in ("B", "KB", "MB"):

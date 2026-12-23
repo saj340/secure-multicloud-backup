@@ -24,7 +24,8 @@ from .backup_tree import BackupTree
 from .progress_panel import ERROR_STYLE, ProgressPanel, files_text
 
 MUTED_STYLE = "color: #555555;"
-HISTORY_COLUMNS = ["File", "Version", "Status", "Started", "Finished"]
+HISTORY_COLUMNS = ["File", "Version", "Status", "Started", "Finished", "Restored from"]
+SOURCE_TEXT = {"protected_copy": "Locked copy", "distributed": "Your providers"}
 
 
 class RecoverPage(QWidget):
@@ -32,6 +33,7 @@ class RecoverPage(QWidget):
         super().__init__()
         self.api_client = api_client
         self._busy = False
+        self._failure_hint = ""
 
         title_font = QFont()
         title_font.setPointSize(16)
@@ -45,7 +47,9 @@ class RecoverPage(QWidget):
         hint = QLabel(
             "Choose a file (its newest version is used) or a specific version, then restore "
             "it. Or restore a whole backup into a folder, keeping its folder layout. The "
-            "pieces are gathered from your providers, checked, and decrypted on this device."
+            "pieces are gathered from your providers, checked, and decrypted on this device. "
+            "A version with a locked copy can also be restored from that copy alone, which "
+            "works even if your other providers are unavailable."
         )
         hint.setFont(body_font)
         hint.setWordWrap(True)
@@ -62,17 +66,25 @@ class RecoverPage(QWidget):
 
         self.restore_button = QPushButton("Restore selected…")
         self.restore_all_button = QPushButton("Restore whole backup…")
+        self.restore_copy_button = QPushButton("Restore from locked copy…")
         self.refresh_button = QPushButton("Refresh")
-        for button in (self.restore_button, self.restore_all_button, self.refresh_button):
+        for button in (
+            self.restore_button,
+            self.restore_all_button,
+            self.restore_copy_button,
+            self.refresh_button,
+        ):
             button.setFont(body_font)
             button.setMinimumHeight(34)
         self.restore_button.clicked.connect(self.restore_selected)
         self.restore_all_button.clicked.connect(self.restore_whole_selected)
+        self.restore_copy_button.clicked.connect(self.restore_selected_from_copy)
         self.refresh_button.clicked.connect(self.refresh)
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.restore_button)
         buttons.addWidget(self.restore_all_button)
+        buttons.addWidget(self.restore_copy_button)
         buttons.addStretch()
         buttons.addWidget(self.refresh_button)
 
@@ -125,16 +137,40 @@ class RecoverPage(QWidget):
         # The save dialog asks before replacing an existing file.
         destination, _filter = QFileDialog.getSaveFileName(self, "Restore file as", suggested)
         if destination:
-            self.restore(version["id"], destination, overwrite=True)
+            copy = version.get("protected_copy")
+            hint = (
+                " This version has a locked copy: select it and choose "
+                "'Restore from locked copy'."
+                if copy and copy["status"] == "protected"
+                else ""
+            )
+            self.restore(version["id"], destination, overwrite=True, failure_hint=hint)
 
-    def restore(self, version_id, destination, overwrite=False):
+    def restore_selected_from_copy(self):
+        version = self.tree.selected_protected_version()
+        if version is None:
+            return
+        suggested = str(Path.home() / version["original_filename"])
+        destination, _filter = QFileDialog.getSaveFileName(
+            self, "Restore file from its locked copy as", suggested
+        )
+        if destination:
+            self.restore(version["id"], destination, overwrite=True, source="protected_copy")
+
+    def restore(self, version_id, destination, overwrite=False, source=None, failure_hint=""):
         self._busy = True
+        self._failure_hint = failure_hint
         self._update_buttons()
         self._show("", MUTED_STYLE)
         self.panel.start()
         run_in_background(
             lambda report: restore_version(
-                self.api_client, version_id, destination, overwrite=overwrite, progress=report
+                self.api_client,
+                version_id,
+                destination,
+                overwrite=overwrite,
+                progress=report,
+                source=source,
             ),
             on_success=self._restored,
             on_error=self._restore_failed,
@@ -233,7 +269,7 @@ class RecoverPage(QWidget):
 
     def _restore_failed(self, message):
         self._busy = False
-        self.panel.show_failure(message)
+        self.panel.show_failure(message + self._failure_hint)
         self.refresh()  # a failed attempt is recorded server-side; show it in the history
 
     def _populate_history(self, recoveries):
@@ -246,6 +282,7 @@ class RecoverPage(QWidget):
                 status_text,
                 format_timestamp(operation["started_at"]),
                 format_timestamp(operation["completed_at"]),
+                SOURCE_TEXT.get(operation.get("source"), "Your providers"),
             ]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
@@ -265,5 +302,8 @@ class RecoverPage(QWidget):
         )
         self.restore_all_button.setEnabled(
             not self._busy and self.tree.selected_job_id() is not None
+        )
+        self.restore_copy_button.setEnabled(
+            not self._busy and self.tree.selected_protected_version() is not None
         )
         self.refresh_button.setEnabled(not self._busy)

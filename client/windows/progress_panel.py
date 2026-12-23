@@ -1,6 +1,8 @@
 from pathlib import Path
 
 from PySide6.QtGui import QFont
+
+from client.formatting import format_date
 from PySide6.QtWidgets import QLabel, QPlainTextEdit, QProgressBar, QVBoxLayout, QWidget
 
 OK_STYLE = "color: #1b7f3b;"
@@ -116,11 +118,10 @@ class ProgressPanel(QWidget):
         total = len(result.succeeded) + len(result.failed)
 
         if result.status == "completed":
-            self.show_message(
-                f"Backup completed: {files_text(total)} encrypted and stored across your providers.",
-                OK_STYLE,
+            message = (
+                f"Backup completed: {files_text(total)} encrypted and stored across your providers."
             )
-            return True
+            return self._show_completed_with_copies(message, result)
 
         if result.failed:
             message = (
@@ -136,6 +137,38 @@ class ProgressPanel(QWidget):
         self.stage_label.setText("Finished with problems")
         self.show_message(message, ERROR_STYLE)
         return False
+
+    def _show_completed_with_copies(self, message, result) -> bool:
+        """A completed backup, plus what became of the locked copies if any were asked for."""
+        copies = getattr(result, "protected", {}) or {}
+        made = [c for c in copies.values() if c["status"] == "protected"]
+        missing = {path: c for path, c in copies.items() if c["status"] != "protected"}
+        if made:
+            until = min(c["retain_until"] for c in made)
+            where = ", ".join(sorted({c["provider_name"] for c in made}))
+            message += (
+                f" {files_text(len(made))} also kept as a locked copy at {where}, "
+                f"which cannot be deleted before {format_date(until)}."
+            )
+        if not missing:
+            self.failures_box.hide()
+            self.show_message(message, OK_STYLE)
+            return True
+
+        # The backup itself worked, so this is a warning, not a failure.
+        message += (
+            f" {files_text(len(missing))} could NOT be given a locked copy: "
+            "the normal backup is safe, but there is no locked copy of it."
+        )
+        self.failures_box.setPlainText(
+            "\n".join(
+                f"{path}\n    {copy['error_message'] or 'The locked copy was not made.'}"
+                for path, copy in missing.items()
+            )
+        )
+        self.failures_box.show()
+        self.show_message(message, WARN_STYLE)
+        return True
 
     def finish_ok(self, message):
         self.stage_label.setText(STAGE_TEXT["completed"])

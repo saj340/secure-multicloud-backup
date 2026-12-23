@@ -165,6 +165,10 @@ class ApiClient:
     def list_providers(self):
         return self._request("GET", "/providers/").json()
 
+    def provider_supports_object_lock(self, provider_id):
+        """Asks the provider itself (live) whether its bucket can hold a locked copy."""
+        return self._request("GET", f"/providers/{provider_id}/object-lock/").json()["supported"]
+
     def connect_provider(self, provider_type, display_name, credentials):
         return self._request(
             "POST",
@@ -209,13 +213,16 @@ class ApiClient:
     def finish_job(self, job_id):
         return self._request("POST", f"/backups/jobs/{job_id}/finish/").json()
 
-    def start_version(self, file_id, original_filename, original_size):
-        """Returns (version, data_key). The key encrypts the file locally."""
+    def start_version(self, file_id, original_filename, original_size, protection=None):
+        """
+        Returns (version, data_key). The key encrypts the file locally. protection, if given, is
+        {"provider_id", "retention_days", "acknowledged"}: a request for a locked extra copy.
+        """
+        body = {"original_filename": original_filename, "original_size": original_size}
+        if protection:
+            body["protection"] = protection
         data = self._request(
-            "POST",
-            f"/backups/files/{file_id}/versions/",
-            expected=(201,),
-            json={"original_filename": original_filename, "original_size": original_size},
+            "POST", f"/backups/files/{file_id}/versions/", expected=(201,), json=body
         ).json()
         return data["version"], data["data_key"]
 
@@ -233,10 +240,12 @@ class ApiClient:
     def list_recoveries(self):
         return self._request("GET", "/backups/recoveries/").json()
 
-    def start_recovery(self, version_id):
-        return self._request(
-            "POST", "/backups/recoveries/", expected=(201,), json={"version_id": version_id}
-        ).json()
+    def start_recovery(self, version_id, source=None):
+        """source is "protected_copy" to restore from the locked copy; omitted means the usual way."""
+        body = {"version_id": version_id}
+        if source:
+            body["source"] = source
+        return self._request("POST", "/backups/recoveries/", expected=(201,), json=body).json()
 
     def download_recovery_ciphertext(self, operation_id):
         return self._request(

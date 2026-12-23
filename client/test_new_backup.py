@@ -96,10 +96,10 @@ class NewBackupPageTests(GuiTestCase):
 
         real = backup_service._backup_file
 
-        def flaky(api, file, progress, index, total):
+        def flaky(api, file, progress, index, total, protection=None):
             if index == 1:
                 raise OSError("simulated read error")
-            return real(api, file, progress, index, total)
+            return real(api, file, progress, index, total, protection)
 
         with mock.patch.object(backup_service, "_backup_file", side_effect=flaky):
             self.page.start_backup()

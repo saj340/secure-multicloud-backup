@@ -25,6 +25,8 @@ class BackupResult:
     status: str
     succeeded: list = field(default_factory=list)
     failed: dict = field(default_factory=dict)
+    # path -> what the server says about that file's protected copy (only if one was asked for)
+    protected: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -69,30 +71,34 @@ def load_backups(api: ApiClient) -> list[dict]:
     return [api.get_job(job["id"]) for job in api.list_jobs()]
 
 
-def run_backup(api: ApiClient, name: str, paths, progress=None) -> BackupResult:
+def run_backup(api: ApiClient, name: str, paths, progress=None, protection=None) -> BackupResult:
+    """protection: optional {"provider_id", "retention_days", "acknowledged"} for a locked copy."""
     _report(progress, "preparing", "")
     files = collect_files(paths)
     if not files:
         raise ValueError("Nothing to back up: no files were found.")
     job = api.create_job(name, [str(f) for f in files])
-    return _run_job(api, job, progress)
+    return _run_job(api, job, progress, protection)
 
 
-def rerun_backup(api: ApiClient, job_id: int, progress=None) -> BackupResult:
+def rerun_backup(api: ApiClient, job_id: int, progress=None, protection=None) -> BackupResult:
     """Back up the same files again; each one gets a new version."""
     _report(progress, "preparing", "")
-    return _run_job(api, api.get_job(job_id), progress)
+    return _run_job(api, api.get_job(job_id), progress, protection)
 
 
 def restore_version(
-    api: ApiClient, version_id: int, destination, overwrite=False, progress=None
+    api: ApiClient, version_id: int, destination, overwrite=False, progress=None, source=None
 ) -> Path:
-    """Recover one file version, decrypt it locally, and write it to destination."""
+    """
+    Recover one file version, decrypt it locally, and write it to destination. source is
+    "protected_copy" to read the locked copy instead of the distributed pieces.
+    """
     destination = Path(destination)
     if destination.exists() and not overwrite:
         raise FileExistsError(f"{destination} already exists.")
 
-    operation_id = api.start_recovery(version_id)["id"]
+    operation_id = api.start_recovery(version_id, source)["id"]
     temp = destination.with_name(destination.name + ".part")
     try:
         _report(progress, "downloading", "")
@@ -207,16 +213,18 @@ def restore_backup(
     return summary
 
 
-def _run_job(api: ApiClient, job: dict, progress) -> BackupResult:
+def _run_job(api: ApiClient, job: dict, progress, protection=None) -> BackupResult:
     api.begin_job(job["id"])
     files = job["files"]
     total = len(files)
-    succeeded, failed = [], {}
+    succeeded, failed, protected = [], {}, {}
     for index, file in enumerate(files):
         path = file["original_path"]
         try:
-            _backup_file(api, file, progress, index, total)
+            copy = _backup_file(api, file, progress, index, total, protection)
             succeeded.append(path)
+            if copy:
+                protected[path] = copy
         except (OSError, ApiError) as exc:
             # One bad file shouldn't abort the rest; the server marks the run failed.
             failed[path] = str(exc)
@@ -225,19 +233,25 @@ def _run_job(api: ApiClient, job: dict, progress) -> BackupResult:
     finished = api.finish_job(job["id"])
     _report(progress, "completed", "", total, total)
     return BackupResult(
-        job_id=job["id"], status=finished["status"], succeeded=succeeded, failed=failed
+        job_id=job["id"],
+        status=finished["status"],
+        succeeded=succeeded,
+        failed=failed,
+        protected=protected,
     )
 
 
-def _backup_file(api: ApiClient, file: dict, progress, index: int, total: int) -> None:
+def _backup_file(api: ApiClient, file: dict, progress, index: int, total: int, protection=None):
+    """Backs the file up; returns the server's report on its protected copy (None if not asked)."""
     path = Path(file["original_path"])
     _report(progress, "protecting", str(path), index, total)
     plaintext = path.read_bytes()
-    version, data_key = api.start_version(file["id"], path.name, len(plaintext))
+    version, data_key = api.start_version(file["id"], path.name, len(plaintext), protection)
     ciphertext = encrypt(plaintext, data_key)
 
     _report(progress, "uploading", str(path), index, total)
-    api.upload_ciphertext(version["id"], ciphertext)
+    stored = api.upload_ciphertext(version["id"], ciphertext)
+    return stored.get("protected_copy") if protection else None
 
 
 def _report(progress, stage: str, detail: str, done=None, total=None) -> None:

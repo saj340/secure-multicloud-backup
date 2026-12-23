@@ -4,11 +4,16 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTreeWidget, QTreeWidgetItem
 
-from client.formatting import describe_status, format_size, format_timestamp
+from client.formatting import (
+    describe_protected_copy,
+    describe_status,
+    format_size,
+    format_timestamp,
+)
 
 from .progress_panel import files_text
 
-COLUMNS = ["Name", "Status", "Size", "Date"]
+COLUMNS = ["Name", "Status", "Size", "Date", "Locked copy"]
 DATA = Qt.ItemDataRole.UserRole
 
 
@@ -46,21 +51,35 @@ class BackupTree(QTreeWidget):
                 )
                 file_item.setToolTip(0, file["original_path"])
                 for version in reversed(file["versions"]):  # newest first
-                    file_item.addChild(
-                        self._item(
-                            [
-                                f"Version {version['version_number']}",
-                                "",
-                                format_size(version["original_size"]),
-                                format_timestamp(version["backup_time"]),
-                            ],
-                            {"kind": "version", "job_id": job["id"], "file": file, "version": version},
-                            status=version["upload_status"],
-                        )
+                    version_item = self._item(
+                        [
+                            f"Version {version['version_number']}",
+                            "",
+                            format_size(version["original_size"]),
+                            format_timestamp(version["backup_time"]),
+                            "",
+                        ],
+                        {"kind": "version", "job_id": job["id"], "file": file, "version": version},
+                        status=version["upload_status"],
                     )
+                    self._show_protection(version_item, version.get("protected_copy"))
+                    file_item.addChild(version_item)
                 job_item.addChild(file_item)
             self.addTopLevelItem(job_item)
         self.expandToDepth(0)
+
+    @staticmethod
+    def _show_protection(item, copy):
+        shown = describe_protected_copy(copy)
+        if shown is None:
+            return
+        text, color = shown
+        item.setText(4, text)
+        item.setForeground(4, QBrush(QColor(color)))
+        if copy["status"] == "protected":
+            item.setToolTip(4, f"Locked at {copy['provider_name']} until it expires.")
+        elif copy["status"] == "failed" and copy.get("error_message"):
+            item.setToolTip(4, copy["error_message"])
 
     def selected_data(self):
         items = self.selectedItems()
@@ -86,6 +105,13 @@ class BackupTree(QTreeWidget):
             completed = [v for v in data["file"]["versions"] if v["upload_status"] == "completed"]
             return max(completed, key=lambda v: v["version_number"]) if completed else None
         return None
+
+    def selected_protected_version(self):
+        """The version Restore would recover, but only if it has a locked copy the provider
+        has confirmed; otherwise None."""
+        version = self.selected_recoverable_version()
+        copy = version.get("protected_copy") if version else None
+        return version if copy and copy["status"] == "protected" else None
 
     @staticmethod
     def _item(cells, data, status=None):
