@@ -26,6 +26,7 @@ client has no cookie store — the client sends `Authorization: Token <key>`.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, flows, design decisions with alternatives, known limitations
 - [docs/SECURITY.md](docs/SECURITY.md): each threat, the defence, and where the code and tests are
 - [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md): a rehearsed 12-minute demo and likely examiner questions
+- [docs/OBJECT_LOCK_PLAN.md](docs/OBJECT_LOCK_PLAN.md): the plan, decisions and progress of the optional locked copy
 
 ## Setup
 
@@ -172,6 +173,33 @@ restored, how many were left alone, and lists each failure with its reason.
 
 File paths come from the server, so they are treated as untrusted: a path that would be written
 outside the folder you chose is refused and reported.
+
+## Locked copy (Object Lock, optional)
+
+On **New Backup**, tick *Also keep a locked, protected copy (Object Lock)* to have one extra
+encrypted copy of each file stored at a provider whose bucket has **S3 Object Lock** switched on.
+The provider itself then refuses to delete or change that copy until the release date you choose
+(1 to 3,000 days, shown as an exact date before you start). Only providers that report Object Lock
+are offered, and each backup needs a fresh confirmation that you understand the trade-off:
+
+- **One provider holds a whole file.** It is still encrypted, but the usual "no provider holds a
+  whole file" property does not apply to files backed up this way. That is why the option is off by
+  default. See [docs/SECURITY.md](docs/SECURITY.md) §3b.
+- **Governance mode only.** A key with the special bypass permission can still lift the lock. It
+  protects against ordinary deletion, overwriting and mistakes, not against such a key.
+- **Only "protected" when the provider confirms it.** The copy counts only after reading back the
+  lock mode and date from the provider. If that fails, the ordinary backup stays valid, the copy is
+  marked failed, and you see a warning.
+
+The *Locked copy* column in the history and on Recover Files shows where each copy is and until when.
+If the ordinary pieces are lost, select the file and press **Restore from locked copy**: it is read
+from the provider and checked against the fingerprint taken at backup time, and it is never used
+unless you choose it. The bucket must be created with Object Lock on, with a key that may manage
+retention (see the plan). `python tools/check_object_lock.py` checks a real bucket from your own
+computer (the secret key is typed at a hidden prompt and never printed or stored).
+
+The feature is tested against a local S3 server that supports Object Lock; a run on a real Backblaze
+bucket is still to be done.
 
 ## Cloud providers
 
