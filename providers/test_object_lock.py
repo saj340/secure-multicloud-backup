@@ -250,6 +250,35 @@ class ObjectLockAdapterTests(LockBuckets, MotoServerMixin, SimpleTestCase):
         with self.assertRaises(ObjectNotFoundError):
             self.adapter.lock_status("missing.bin")
 
+    # ------------------------------------------------- reading a specific version
+
+    def test_a_specific_version_can_be_read_back_by_its_id(self):
+        result = self.adapter.upload_locked(PATH, b"the locked bytes", retention_days=1)
+        self.assertEqual(self.adapter.download_version(PATH, result.version_id), b"the locked bytes")
+
+    def test_the_locked_version_is_still_readable_after_a_delete_by_name_and_after_overwrites(self):
+        result = self.adapter.upload_locked(PATH, b"the locked bytes", retention_days=1)
+        self.adapter.delete(PATH)  # a delete marker now hides it
+        with self.assertRaises(ObjectNotFoundError):
+            self.adapter.download(PATH)  # reading by name no longer finds it
+
+        self.assertEqual(self.adapter.download_version(PATH, result.version_id), b"the locked bytes")
+
+        self.adapter.upload(PATH, b"something newer")
+        self.assertEqual(self.adapter.download_version(PATH, result.version_id), b"the locked bytes")
+
+    def test_an_unknown_version_is_not_found(self):
+        self.adapter.upload_locked(PATH, b"data", retention_days=1)
+        with self.assertRaises(ObjectNotFoundError):
+            self.adapter.download_version(PATH, "no-such-version")
+
+    def test_a_download_that_fails_for_another_reason_is_a_provider_error(self):
+        with mock.patch.object(
+            self.adapter._client, "get_object", side_effect=client_error("InternalError")
+        ):
+            with self.assertRaises(ProviderUnavailableError):
+                self.adapter.download_version(PATH, "v1")
+
     # ----------------------------------------------------- deleting and the lock
 
     def test_a_locked_version_cannot_be_deleted_and_stays_readable(self):

@@ -144,6 +144,7 @@ class RecoveryOperationSerializer(serializers.ModelSerializer):
             "original_filename",
             "version_number",
             "status",
+            "source",
             "started_at",
             "completed_at",
             "error_message",
@@ -153,6 +154,9 @@ class RecoveryOperationSerializer(serializers.ModelSerializer):
 
 class StartRecoverySerializer(serializers.Serializer):
     version_id = serializers.IntegerField()
+    source = serializers.ChoiceField(
+        choices=RecoveryOperation.Source.choices, default=RecoveryOperation.Source.DISTRIBUTED
+    )
 
 
 class FailRecoverySerializer(serializers.Serializer):

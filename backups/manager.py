@@ -327,15 +327,26 @@ def _fail_version(version: FileVersion, message: str) -> None:
 # -------------------------------------------------------------- recovery
 
 
-def start_recovery(user, version: FileVersion) -> RecoveryOperation:
+def start_recovery(
+    user, version: FileVersion, source: str = RecoveryOperation.Source.DISTRIBUTED
+) -> RecoveryOperation:
     _authorize(user, version)
     if version.upload_status != FileVersion.UploadStatus.COMPLETED:
         raise RecoveryError("This version was not backed up completely and cannot be recovered.")
+    if source == RecoveryOperation.Source.PROTECTED_COPY:
+        # Refused up front, not halfway through: the user chose this source on purpose.
+        copy = ProtectedCopy.objects.filter(file_version=version).first()
+        if copy is None or copy.status != ProtectedCopy.Status.PROTECTED:
+            raise RecoveryError("This version has no confirmed protected copy to recover from.")
     operation = RecoveryOperation.objects.create(
-        user=user, file_version=version, status=RecoveryOperation.Status.IN_PROGRESS
+        user=user, file_version=version, status=RecoveryOperation.Status.IN_PROGRESS, source=source
     )
     log_activity(
-        user, "recovery_started", f"Recovery of {version} started.", operation_id=operation.id
+        user,
+        "recovery_started",
+        f"Recovery of {version} started"
+        + (" from the protected copy." if source == RecoveryOperation.Source.PROTECTED_COPY else "."),
+        operation_id=operation.id,
     )
     return operation
 
@@ -346,6 +357,8 @@ def recover_ciphertext(operation: RecoveryOperation) -> bytes:
     hash, rebuild the ciphertext, and check it against the whole-file hash.
     """
     _require_in_progress(operation)
+    if operation.source == RecoveryOperation.Source.PROTECTED_COPY:
+        return _recover_from_protected_copy(operation)
     version = operation.file_version
 
     fragment_records = {
@@ -410,6 +423,49 @@ def recover_ciphertext(operation: RecoveryOperation) -> bytes:
         _fail(operation, "The rebuilt data does not match its stored hash.")
 
     return ciphertext
+
+
+def _recover_from_protected_copy(operation: RecoveryOperation) -> bytes:
+    """
+    Read the locked copy straight from its provider, by version id, and release it only if it
+    matches the whole-file hash recorded when it was stored. No other provider is involved,
+    so this works even when the distributed pieces are damaged or their providers are down.
+    """
+    version = operation.file_version
+    copy = ProtectedCopy.objects.filter(file_version=version).select_related("provider").first()
+    whole_record = version.integrity_records.filter(scope=IntegrityRecord.Scope.WHOLE_FILE).first()
+    if copy is None or copy.status != ProtectedCopy.Status.PROTECTED or not copy.remote_version_id:
+        _fail(operation, "This version has no confirmed protected copy to recover from.")
+    if whole_record is None:
+        _fail(operation, "No integrity information is stored for this version.")
+
+    try:
+        adapter = get_adapter(copy.provider)
+        if not isinstance(adapter, ObjectLockAdapter):
+            raise RecoveryError("This provider cannot hold protected copies.")
+        data = adapter.download_version(copy.remote_path, copy.remote_version_id)
+    except (ProviderError, RecoveryError) as exc:
+        _fail(
+            operation,
+            f"Could not read the protected copy at '{copy.provider.display_name}': {exc}",
+            exc,
+        )
+
+    if not verify_integrity(data, whole_record.hash_value):
+        log_activity(
+            operation.user,
+            "protected_copy_corrupted",
+            f"{version}: the protected copy at '{copy.provider.display_name}' failed the "
+            "integrity check and was not used.",
+            level=ActivityLog.Level.WARNING,
+            operation_id=operation.id,
+            provider_ids=[copy.provider_id],
+        )
+        _fail(operation, "The protected copy does not match its stored hash.")
+
+    copy.verified_at = timezone.now()
+    copy.save(update_fields=["verified_at"])
+    return data
 
 
 def recovery_data_key(operation: RecoveryOperation) -> bytes:

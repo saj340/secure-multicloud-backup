@@ -161,7 +161,9 @@ class RecoveryListView(APIView):
         serializer.is_valid(raise_exception=True)
         version = _own_version(request, serializer.validated_data["version_id"])
         try:
-            operation = start_recovery(request.user, version)
+            operation = start_recovery(
+                request.user, version, serializer.validated_data["source"]
+            )
         except RecoveryError as exc:
             return _conflict(str(exc))
         return Response(

@@ -217,7 +217,12 @@ class RecoveryOperation(models.Model):
     file_version = models.ForeignKey(
         FileVersion, on_delete=models.CASCADE, related_name="recovery_operations"
     )
+    class Source(models.TextChoices):
+        DISTRIBUTED = "distributed", "Distributed backup"
+        PROTECTED_COPY = "protected_copy", "Protected copy"
+
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    source = models.CharField(max_length=20, choices=Source.choices, default=Source.DISTRIBUTED)
     started_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     error_message = models.TextField(blank=True)

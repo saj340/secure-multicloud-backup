@@ -33,7 +33,9 @@ UPLOAD_LOCKED = "providers.adapters.s3.S3Adapter.upload_locked"
 
 
 @override_settings(ALLOW_PRIVATE_S3_ENDPOINTS=True, ALLOW_LOCAL_FOLDER_PROVIDERS=True)
-class ProtectedCopyStoreTests(LockBuckets, MotoServerMixin, TestCase):
+class ProtectedCopyBase(LockBuckets, MotoServerMixin, TestCase):
+    """Two ordinary providers plus an Object Lock one, and helpers that act like the client."""
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -104,6 +106,9 @@ class ProtectedCopyStoreTests(LockBuckets, MotoServerMixin, TestCase):
     def activity(self, action):
         return ActivityLog.objects.filter(user=self.user, action=action)
 
+
+
+class ProtectedCopyStoreTests(ProtectedCopyBase):
     # -------------------------------------------------------- the happy path
 
     def test_the_copy_is_stored_locked_and_confirmed_by_the_provider(self):

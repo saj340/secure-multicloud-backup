@@ -112,6 +112,13 @@ class ObjectLockAdapter(StorageAdapter):
         """The lock the provider reports for a stored version. Raises if it cannot be confirmed."""
 
     @abstractmethod
+    def download_version(self, remote_path: str, version_id: str) -> bytes:
+        """
+        Read one specific stored version. Needed because an ordinary delete by name only hides
+        a locked object behind a delete marker; the locked version itself is still there.
+        """
+
+    @abstractmethod
     def delete_version(
         self, remote_path: str, version_id: str, bypass_governance: bool = False
     ) -> None:

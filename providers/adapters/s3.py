@@ -259,6 +259,21 @@ class S3Adapter(ObjectLockAdapter):
             raise ObjectLockError(f"Could not confirm the lock status: {exc}") from exc
         return LockStatus(retention.get("Mode"), _utc(retention.get("RetainUntilDate")))
 
+    def download_version(self, remote_path: str, version_id: str) -> bytes:
+        key = self._key(remote_path)
+        try:
+            return self._client.get_object(Bucket=self.bucket, Key=key, VersionId=version_id)[
+                "Body"
+            ].read()
+        except ClientError as exc:
+            if _error_code(exc) in NOT_FOUND_CODES | {"NoSuchVersion"}:
+                raise ObjectNotFoundError(f"No stored version at {remote_path!r}") from exc
+            raise ProviderUnavailableError(
+                f"Could not download from {self.bucket}: {exc}"
+            ) from exc
+        except BotoCoreError as exc:
+            raise ProviderUnavailableError(f"Could not download from {self.bucket}: {exc}") from exc
+
     def delete_version(
         self, remote_path: str, version_id: str, bypass_governance: bool = False
     ) -> None:
