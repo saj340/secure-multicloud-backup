@@ -284,6 +284,9 @@ and when and nothing more. In development, administrators can also see all entri
   are removable by design (§3b).
 - Malware on the user's own computer (it sees plaintext before encryption).
 - Denial of service beyond simple rate limits.
+- A hostile DNS server that answers differently between the endpoint check and the connection
+  (DNS rebinding, §6); and anyone learning whether an email is registered from the sign-up form.
+  Both are low-risk and recorded in docs/SECURITY_REVIEW.md (F3, F4).
 
 Being explicit about these is part of the design: they are the boundaries of the
 claim "secure", not omissions.

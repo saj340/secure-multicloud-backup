@@ -142,5 +142,14 @@ cloud account. (Counted on 23 December 2026; the figures change with every featu
 - **DST** shifts a schedule by an hour until it is next edited.
 - **One active session per account.**
 - **SQLite** is used; the PostgreSQL move is not done.
-- **Not tested against a real commercial cloud account** yet; S3 support is tested
-  against a local S3 server (moto).
+- **Real-cloud testing is partial.** Backup, restore, a provider being unreachable, a corrupted piece
+  and reconnecting were run by hand on real Backblaze B2, Storj and Filebase buckets; the automated
+  tests use a local S3 server (moto). The optional locked copy (Object Lock) has so far only been
+  tested against that local server, not on a real account.
+- **A provider address is checked, then connected to.** The check that a user-supplied S3 endpoint
+  resolves only to public addresses and the connection itself look the name up separately, so a
+  hostile DNS server could in principle answer differently the second time (DNS rebinding). Closing it
+  needs connecting to the checked address or an outbound firewall. See docs/SECURITY_REVIEW.md, F3.
+- **Registration reveals whether an email already has an account.** Password reset does not; sign-up
+  does, as most sign-up forms do, and it is rate limited. Hiding it would need email confirmation of
+  sign-ups, which is not built. See docs/SECURITY_REVIEW.md, F4.
