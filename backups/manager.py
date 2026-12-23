@@ -13,6 +13,8 @@ Recovery, per file: start_recovery -> recover_ciphertext + recovery_data_key
                     -> (client decrypts) -> complete_recovery / fail_recovery
 """
 
+import logging
+
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Max
@@ -30,11 +32,13 @@ from protection.crypto import (
 )
 from protection.fragmentation import InsufficientFragmentsError, reconstruct, split_with_parity
 from protection.models import IntegrityRecord
-from providers.adapters.base import LOCK_MODE, ProviderError
+from providers.adapters.base import LOCK_MODE, ObjectLockAdapter, ProviderError
 from providers.manager import check_provider, get_adapter
 from providers.models import CloudProvider, StorageLocation
 
 from .models import BackupJob, File, FileVersion, ProtectedCopy, RecoveryOperation
+
+logger = logging.getLogger(__name__)
 
 # With a single provider there is no redundancy, which defeats the point
 # of a multi-cloud backup, so it is refused rather than silently allowed.
@@ -213,6 +217,77 @@ def store_ciphertext(version: FileVersion, ciphertext: bytes) -> None:
         version_id=version.id,
     )
 
+    # After the ordinary backup is safely complete: a problem with the extra copy must never
+    # undo or hide a backup that worked.
+    store_protected_copy(version, ciphertext)
+
+
+def store_protected_copy(version: FileVersion, ciphertext: bytes) -> None:
+    """
+    Make the locked extra copy the user asked for, if they asked. The whole ciphertext goes to
+    one Object-Lock provider; the copy is recorded as protected only once the provider has
+    confirmed the lock by reading it back. Any failure marks the copy failed and warns the
+    user: the ordinary backup of this version stays valid either way.
+    """
+    copy = ProtectedCopy.objects.filter(file_version=version).select_related("provider").first()
+    if copy is None or copy.status != ProtectedCopy.Status.PENDING:
+        return
+    user = version.file.backup_job.user
+    remote_path = _protected_path(version)
+    try:
+        adapter = get_adapter(copy.provider)
+        if not isinstance(adapter, ObjectLockAdapter):
+            raise BackupError("This provider cannot lock files.")
+        locked = adapter.upload_locked(remote_path, ciphertext, copy.retention_days)
+    except (ProviderError, BackupError) as exc:
+        _fail_protected_copy(version, copy, str(exc))
+        return
+    except Exception:  # never let the extra copy turn a good backup into a crash
+        logger.exception("Unexpected error while making the protected copy of %s", version)
+        _fail_protected_copy(version, copy, "An unexpected error stopped the protected copy.")
+        return
+
+    copy.status = ProtectedCopy.Status.PROTECTED
+    copy.mode = locked.mode
+    copy.retain_until = locked.retain_until
+    copy.remote_path = remote_path
+    copy.remote_version_id = locked.version_id
+    copy.size_bytes = len(ciphertext)
+    copy.verified_at = timezone.now()
+    copy.error_message = ""
+    copy.save()
+    log_activity(
+        user,
+        "protected_copy_created",
+        f"Protected copy of {version} stored at '{copy.provider.display_name}', locked until "
+        f"{locked.retain_until:%Y-%m-%d}.",
+        version_id=version.id,
+        provider_ids=[copy.provider_id],
+    )
+
+
+def _fail_protected_copy(version: FileVersion, copy: ProtectedCopy, message: str) -> None:
+    copy.status = ProtectedCopy.Status.FAILED
+    copy.error_message = message[:500]
+    copy.save(update_fields=["status", "error_message"])
+    log_activity(
+        version.file.backup_job.user,
+        "protected_copy_failed",
+        f"No protected copy of {version}: {message[:500]}",
+        ActivityLog.Level.WARNING,
+        version_id=version.id,
+        provider_ids=[copy.provider_id],
+    )
+
+
+def _protected_path(version: FileVersion) -> str:
+    # Ids only, like the fragments: the provider learns no filename or folder layout.
+    file = version.file
+    return (
+        f"u{file.backup_job.user_id}/job{file.backup_job_id}/file{file.id}"
+        f"/v{version.version_number}/protected.bin"
+    )
+
 
 def _remote_path(version: FileVersion, index: int) -> str:
     # Ids only: providers never learn the original filename or folder layout.
@@ -233,6 +308,13 @@ def _delete_quietly(provider: CloudProvider, remote_path: str) -> None:
 def _fail_version(version: FileVersion, message: str) -> None:
     version.upload_status = FileVersion.UploadStatus.FAILED
     version.save(update_fields=["upload_status"])
+    # No ordinary backup means no protected copy either; leave no "pending" copy behind.
+    ProtectedCopy.objects.filter(
+        file_version=version, status=ProtectedCopy.Status.PENDING
+    ).update(
+        status=ProtectedCopy.Status.FAILED,
+        error_message="The backup of this version did not complete, so no protected copy was made.",
+    )
     log_activity(
         version.file.backup_job.user,
         "file_version_failed",
