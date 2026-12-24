@@ -4,6 +4,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from unittest import mock
 
+from providers.models import CloudProvider
+
 from . import backup_service
 from .test_gui import GuiTestCase, wait_until
 from .windows.new_backup_page import NewBackupPage
@@ -44,7 +46,36 @@ class NewBackupPageTests(GuiTestCase):
         self.connect_via_api("another")
         self.load_readiness()
         self.assertTrue(self.page.start_button.isEnabled())
+        self.assertNotIn("at least 2", self.page.warning_label.text())
+
+    def test_two_providers_show_a_mirroring_notice_that_does_not_block(self):
+        self.connect_providers(2)
+        self.page.add_paths([str(self.docs)])
+        self.load_readiness()
+
+        self.assertFalse(self.page.warning_label.isHidden())
+        self.assertIn("will be mirrored", self.page.warning_label.text())
+        self.assertIn("Connect a third provider", self.page.warning_label.text())
+        self.assertTrue(self.page.start_button.isEnabled())
+
+    def test_three_providers_show_no_notice(self):
+        self.connect_providers(2)
+        self.load_readiness()
+        self.connect_via_api("third")
+        self.load_readiness()
+
         self.assertTrue(self.page.warning_label.isHidden())
+
+    def test_the_notice_points_at_an_unreachable_provider(self):
+        self.connect_providers(3)
+        CloudProvider.objects.filter(display_name="provider2").update(
+            status=CloudProvider.Status.ERROR
+        )
+        self.load_readiness()
+
+        self.assertIn("are reachable", self.page.warning_label.text())
+        self.assertIn("Fix or reconnect", self.page.warning_label.text())
+        self.assertNotIn("Connect a third", self.page.warning_label.text())
 
     def test_the_start_button_needs_something_to_back_up(self):
         self.connect_providers(2)

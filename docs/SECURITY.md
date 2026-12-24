@@ -69,7 +69,8 @@ and shows the backup brings it back.
 - No single provider stores the whole ciphertext when n >= 3. With n = 2 it degrades
   to mirroring: each provider holds all of the (still encrypted) data. n counts the
   providers reachable at backup time, so this also happens when a user has three connected
-  and one is down. The other exception is the optional locked copy described in §3b, which
+  and one is down. The app says so: New Backup shows a notice before you start, and the
+  Activity log records one warning for each run that was mirrored. The other exception is the optional locked copy described in §3b, which
   is off by default and puts a whole (still encrypted) copy at one provider on purpose.
 - Every fragment has a recorded SHA-256; the whole file has one too. On recovery a
   fragment whose hash does not match is treated exactly like a missing one, and the Activity log

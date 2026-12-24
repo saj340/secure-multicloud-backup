@@ -23,6 +23,7 @@ from client.workers import run_in_background
 from .progress_panel import ERROR_STYLE, WARN_STYLE, ProgressPanel
 
 MIN_PROVIDERS = 2
+SPLIT_PROVIDERS = 3  # with fewer than this each provider gets a whole (encrypted) copy
 MIN_RETENTION_DAYS = 1
 MAX_RETENTION_DAYS = 3000
 DEFAULT_RETENTION_DAYS = 1  # short while the feature is being proven; the user picks the real one
@@ -31,8 +32,26 @@ PROTECTION_EXPLANATION = (
     "A locked copy is one complete, encrypted copy of each file, kept at a single provider "
     "that supports Object Lock. Until the date below, nobody can delete or change it, not even "
     "you, and not even if your account or this app is compromised. The trade-off: that provider "
-    "holds a whole (still encrypted) copy of every file, which the normal backup never does."
+    "holds a whole (still encrypted) copy of every file, which a normal backup split over three "
+    "or more providers never does."
 )
+
+
+def mirroring_notice(unreachable: int) -> str:
+    """Shown when a backup would be mirrored. It informs; it does not block."""
+    if unreachable:
+        start = (
+            f"Only {MIN_PROVIDERS} of your providers are reachable, so this backup will be "
+            "mirrored: each of those two will hold a complete encrypted copy of your files. "
+            "Fix or reconnect the other one under Cloud Providers to avoid this."
+        )
+    else:
+        start = (
+            f"With only {MIN_PROVIDERS} providers this backup will be mirrored: each of them "
+            "will hold a complete encrypted copy of your files. Connect a third provider so "
+            "that no single one holds all of it."
+        )
+    return f"{start} You can still start the backup."
 
 
 def default_backup_name():
@@ -297,19 +316,24 @@ class NewBackupPage(QWidget):
         run_in_background(self._count_connected, self._readiness_loaded, self._readiness_failed)
 
     def _count_connected(self):
-        return sum(1 for p in self.api_client.list_providers() if p["status"] == "connected")
+        statuses = [p["status"] for p in self.api_client.list_providers()]
+        return statuses.count("connected"), statuses.count("error")
 
-    def _readiness_loaded(self, connected):
+    def _readiness_loaded(self, counts):
+        connected, unreachable = counts
         self._readiness_known = True
         self._ready = connected >= MIN_PROVIDERS
-        if self._ready:
-            self.warning_label.hide()
-        else:
+        if not self._ready:
             self.warning_label.setText(
                 f"Connect at least {MIN_PROVIDERS} cloud providers (under Cloud Providers) "
                 f"before backing up. You have {connected} connected."
             )
             self.warning_label.show()
+        elif connected < SPLIT_PROVIDERS:
+            self.warning_label.setText(mirroring_notice(unreachable))
+            self.warning_label.show()
+        else:
+            self.warning_label.hide()
         self._update_controls()
 
     def _readiness_failed(self, message):

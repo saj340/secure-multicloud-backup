@@ -44,6 +44,10 @@ logger = logging.getLogger(__name__)
 # of a multi-cloud backup, so it is refused rather than silently allowed.
 MIN_PROVIDERS = 2
 
+# With fewer pieces than this the parity piece equals the only data piece, so the backup is
+# mirrored: every provider holds all of the ciphertext. Allowed, but the user is told.
+SPLIT_PROVIDERS = 3
+
 
 class BackupError(Exception):
     """A backup could not be completed."""
@@ -105,7 +109,32 @@ def finish_backup_run(job: BackupJob) -> BackupJob:
         ActivityLog.Level.INFO if succeeded else ActivityLog.Level.ERROR,
         job_id=job.id,
     )
+    _warn_if_mirrored(job)
     return job
+
+
+def _warn_if_mirrored(job: BackupJob) -> None:
+    """
+    One warning per run, not one per file, when this run stored files on too few providers to
+    split them. Judged from what was recorded at upload, so it covers scheduled runs and a
+    provider that went down after the screen said everything was fine.
+    """
+    mirrored = FileVersion.objects.filter(
+        file__backup_job=job,
+        id__gt=job.last_run_version_floor,
+        upload_status=FileVersion.UploadStatus.COMPLETED,
+        protection_metadata__fragmentation__fragment_count__lt=SPLIT_PROVIDERS,
+    ).count()
+    if mirrored:
+        log_activity(
+            job.user,
+            "backup_mirrored",
+            f"Backup '{job.name}': only {MIN_PROVIDERS} providers were reachable, so "
+            f"{mirrored} file(s) were mirrored. Each of the two holds a complete encrypted copy.",
+            ActivityLog.Level.WARNING,
+            job_id=job.id,
+            files=mirrored,
+        )
 
 
 def start_file_version(

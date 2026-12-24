@@ -192,6 +192,48 @@ class SingleProviderTests(PipelineTestCase):
         self.assertEqual(self.stored_objects(), [])
 
 
+class MirroredBackupWarningTests(PipelineTestCase):
+    def run_backup_of_every_file(self):
+        begin_backup_run(self.job)
+        for file in self.job.files.all():
+            self.client_backup(file=file)
+        finish_backup_run(self.job)
+
+    def warnings(self):
+        return ActivityLog.objects.filter(action="backup_mirrored")
+
+    def test_three_providers_split_the_files_so_nothing_is_warned(self):
+        self.run_backup_of_every_file()
+
+        self.assertFalse(self.warnings().exists())
+
+    def test_two_connected_providers_give_one_warning_for_the_whole_run(self):
+        disconnect_provider(self.providers[2])
+
+        self.run_backup_of_every_file()
+
+        warning = self.warnings().get()
+        self.assertEqual(warning.level, ActivityLog.Level.WARNING)
+        self.assertEqual(warning.metadata["files"], 2)
+        self.assertIn("complete encrypted copy", warning.description)
+
+    def test_a_third_provider_that_is_down_at_backup_time_is_also_warned(self):
+        shutil.rmtree(self.folders[2])
+
+        self.run_backup_of_every_file()
+
+        self.assertEqual(self.warnings().count(), 1)
+
+    def test_a_later_run_that_is_split_does_not_repeat_an_old_warning(self):
+        shutil.rmtree(self.folders[2])
+        self.run_backup_of_every_file()
+        self.folders[2].mkdir()
+
+        self.run_backup_of_every_file()
+
+        self.assertEqual(self.warnings().count(), 1)
+
+
 class BackupRunStatusTests(PipelineTestCase):
     def test_run_completes_when_every_file_has_a_completed_version(self):
         begin_backup_run(self.job)
