@@ -4,10 +4,11 @@
 
 A user selects files or folders on their own computer. The desktop application
 encrypts them locally, and the server splits the encrypted data across several
-cloud storage providers the user has connected, so that no single provider holds
-a complete copy and losing any one provider does not lose the backup. On
-recovery the pieces are fetched, checked against recorded hashes, reassembled,
-and decrypted on the user's computer.
+cloud storage providers the user has connected, so that losing any one provider
+does not lose the backup. When three or more providers take part, no single one
+holds a complete copy; with only two, the pieces mirror each other and each holds
+all of the encrypted data. On recovery the pieces are fetched, checked against
+recorded hashes, reassembled, and decrypted on the user's computer.
 
 ## 2. Components
 

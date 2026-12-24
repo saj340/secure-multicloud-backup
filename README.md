@@ -182,9 +182,9 @@ The provider itself then refuses to delete or change that copy until the release
 (1 to 3,000 days, shown as an exact date before you start). Only providers that report Object Lock
 are offered, and each backup needs a fresh confirmation that you understand the trade-off:
 
-- **One provider holds a whole file.** It is still encrypted, but the usual "no provider holds a
-  whole file" property does not apply to files backed up this way. That is why the option is off by
-  default. See [docs/SECURITY.md](docs/SECURITY.md) §3b.
+- **One provider holds a whole file.** It is still encrypted, but the property that with three or
+  more providers none holds a whole file does not apply to files backed up this way. That is why the
+  option is off by default. See [docs/SECURITY.md](docs/SECURITY.md) §3b.
 - **Governance mode only.** A key with the special bypass permission can still lift the lock. It
   protects against ordinary deletion, overwriting and mistakes, not against such a key.
 - **Only "protected" when the provider confirms it.** The copy counts only after reading back the

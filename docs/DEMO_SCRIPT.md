@@ -164,7 +164,7 @@ pass), then empty the bucket, so no locked objects or storage charges are left b
 | Can the platform read my files? | Technically yes: the server holds the master key that wraps the data keys. Chosen so password reset does not destroy backups; a zero-knowledge design is future work. |
 | Why not derive the key from my password? | Reset would lose all data, and forgetting a password would too. |
 | What if two providers fail? | Recovery reports failure. XOR parity tolerates one. Reed-Solomon would tolerate more; it is the documented upgrade. |
-| Why XOR parity and not replication? | No provider holds a whole file, and the storage overhead is 1/(n-1) instead of 100% or more. |
+| Why XOR parity and not replication? | With three or more providers none holds a whole file, and the extra storage is 1/(n-1) instead of 100% or more. With only two providers it becomes mirroring: each holds all of the encrypted data. |
 | Why not use an existing backup tool? | The project's point is the integration: local encryption, multi-provider distribution, integrity verification and recovery under failure. |
 | Did you write your own encryption? | No. Fernet from the `cryptography` library and Django's password hasher; two-factor codes come from the `pyotp` library, and QR codes from `segno`. The custom part is the design around them. |
 | What if I lose my phone? | One of the eight one-time backup codes works in place of the app; each is stored only as a hash and works once. Using one is logged as a warning. |

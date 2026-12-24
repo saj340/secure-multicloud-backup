@@ -117,7 +117,7 @@ Not touched: the encryption, fragmentation, key handling and the normal recovery
 
 ## 7. The trade-off to state openly
 
-Today **no single provider holds a whole file**. With a protected copy, **one provider holds the whole
+Today, with three or more providers, **no single provider holds a whole file**. With a protected copy, **one provider holds the whole
 ciphertext** of that file. It is still encrypted and the key is not stored with it, so the provider
 cannot read it, but the sentence in `SECURITY.md` section 3 must say "unless the protected copy option
 is on". This is why the option is off by default and explained before it is used.

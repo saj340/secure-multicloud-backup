@@ -7,7 +7,7 @@ For each threat: what could go wrong, what the system does, and where to see it
 
 | Asset | Threat | Defence |
 |---|---|---|
-| File contents | A cloud provider reads or leaks them | Encrypted on the client before upload; no provider holds a complete file (unless the optional locked copy, §3b, is turned on) |
+| File contents | A cloud provider reads or leaks them | Encrypted on the client before upload; with three or more providers none holds a complete file (two providers mirror each other, §3, and the optional locked copy, §3b, puts a whole copy at one) |
 | File contents | A provider is down, deletes or corrupts data | XOR parity rebuilds any one lost fragment; hashes detect corruption |
 | File contents | Ransomware, a hijacked account or a mistake deletes the backups | Optional locked copy: Object Lock makes one copy undeletable by anyone until a chosen date (§3b) |
 | Data in transit | Eavesdropping, man-in-the-middle | TLS; the client verifies the server certificate |
@@ -67,9 +67,10 @@ and shows the backup brings it back.
 - With n healthy providers the ciphertext is cut into n-1 equal data fragments plus
   one parity fragment (the XOR of all of them). Any n-1 fragments rebuild the rest.
 - No single provider stores the whole ciphertext when n >= 3. With n = 2 it degrades
-  to mirroring, which is stated in the documentation. The one exception is the optional
-  locked copy described in §3b, which is off by default and puts a whole (still encrypted)
-  copy at one provider on purpose.
+  to mirroring: each provider holds all of the (still encrypted) data. n counts the
+  providers reachable at backup time, so this also happens when a user has three connected
+  and one is down. The other exception is the optional locked copy described in §3b, which
+  is off by default and puts a whole (still encrypted) copy at one provider on purpose.
 - Every fragment has a recorded SHA-256; the whole file has one too. On recovery a
   fragment whose hash does not match is treated exactly like a missing one, and the Activity log
   gets a warning naming the piece and the provider, so a cloud that silently damages data is noticed
@@ -105,9 +106,9 @@ from locked copy" reads it directly and needs none of the other providers.
 | Restore | Chosen explicitly by the user; read **by version id**; released only if its SHA-256 matches the one recorded at backup | Silent fallback between routes; reading by name, which a delete marker would hide |
 
 **The trade-off, stated plainly.** With the option on, one provider holds the *entire* ciphertext
-of every file protected this way, which the normal design never allows. It is still encrypted with
-a key that provider never sees, so it can read nothing; but the guarantee "no provider holds a
-whole file" no longer applies to those files. That is why the option is off by default, explains
+of every file protected this way, which the normal design with three or more providers never
+allows. It is still encrypted with a key that provider never sees, so it can read nothing; but the
+guarantee "no provider holds a whole file" no longer applies to those files. That is why the option is off by default, explains
 this on screen, and requires the user to confirm they understand before every locked backup (the
 server checks that confirmation too, not just the screen).
 
